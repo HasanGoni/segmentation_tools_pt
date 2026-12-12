@@ -10,7 +10,7 @@ __all__ = ['TrainState', 'TrainCallback', 'ActivationStatsCallback', 'PredOverla
            'save_checkpoint', 'load_checkpoint', 'pick_batch_aug', 'apply_mixup_batch', 'apply_cutmix_batch',
            'apply_mosaic_batch', 'apply_copy_paste_batch', 'apply_batch_augs', 'train']
 
-# %% ../../nbs/10_train.ipynb #b3e58e60
+# %% ../../nbs/10_train.ipynb #2902ac51
 import csv
 import hashlib
 import json
@@ -24,7 +24,7 @@ import torch
 import torch.nn as nn
 
 
-# %% ../../nbs/10_train.ipynb #9c1c9175
+# %% ../../nbs/10_train.ipynb #53695f2d
 from segmentation_tools_pt.channels import DEFAULT_CHANNELS
 from segmentation_tools_pt.losses import SegLoss, resolve_loss_weights, validate_hierarchy_loss
 from segmentation_tools_pt.metrics import SegMetrics
@@ -35,7 +35,7 @@ from segmentation_tools_pt.visualize import (
 )
 
 
-# %% ../../nbs/10_train.ipynb #db3bb0cb
+# %% ../../nbs/10_train.ipynb #870ec10c
 @dataclass
 class TrainState:
     """Mutable context passed to every training callback hook."""
@@ -64,7 +64,7 @@ class TrainState:
     stop_training: bool = False
 
 
-# %% ../../nbs/10_train.ipynb #2509c612
+# %% ../../nbs/10_train.ipynb #8bd04ce7
 class TrainCallback:
     """Base callback; override only the hooks you need. Lower `order` runs first."""
     order: int = 0
@@ -83,7 +83,7 @@ class TrainCallback:
 
 
 
-# %% ../../nbs/10_train.ipynb #bb8a5462
+# %% ../../nbs/10_train.ipynb #f88ab97c
 _HOOK_TYPES = (nn.Conv2d, nn.BatchNorm2d)
 
 def _hookable_layers(model: nn.Module, max_layers: int) -> List[Tuple[str, nn.Module]]:
@@ -431,7 +431,7 @@ class EncoderDriftCheck(TrainCallback):
         self.before = None
 
 
-# %% ../../nbs/10_train.ipynb #12dbec0d
+# %% ../../nbs/10_train.ipynb #06392118
 def _sorted_callbacks(callbacks: Optional[Sequence[TrainCallback]]) -> List[TrainCallback]:
     if not callbacks:
         return []
@@ -450,7 +450,7 @@ def _call_callbacks(
         getattr(cb, hook)(state, **kwargs)
 
 
-# %% ../../nbs/10_train.ipynb #33f3a8f5
+# %% ../../nbs/10_train.ipynb #efdedec1
 def flatten_epoch_metrics(
     metrics: Dict,                                    # `SegMetrics.compute()` output (with `per_class`)
     prefix: str,                                      # 'train' or 'val'
@@ -480,7 +480,7 @@ def _write_metrics_csv(
         w.writeheader()
         w.writerows(history)
 
-# %% ../../nbs/10_train.ipynb #5cb53015
+# %% ../../nbs/10_train.ipynb #e6c511a4
 def train_one_epoch(
     model: nn.Module,                  # model returning (B, C, H, W) logits
     loader,                            # training DataLoader of {'image','mask'} batches
@@ -543,7 +543,7 @@ def train_one_epoch(
     return out
 
 
-# %% ../../nbs/10_train.ipynb #c76204a2
+# %% ../../nbs/10_train.ipynb #915601d3
 @torch.no_grad()
 def validate(
     model: nn.Module,    # model returning logits
@@ -586,7 +586,7 @@ def validate(
     return res
 
 
-# %% ../../nbs/10_train.ipynb #aa39ee99
+# %% ../../nbs/10_train.ipynb #6f381473
 def save_checkpoint(
     path,                       # destination .pth path
     epoch: int, model, optimizer, scheduler, scaler,  # training state
@@ -611,7 +611,7 @@ def load_checkpoint(path, model, optimizer, scheduler, scaler, device):
         scaler.load_state_dict(ckpt['scaler_state'])
     return ckpt['epoch'] + 1, ckpt['best_score'], ckpt['history']
 
-# %% ../../nbs/10_train.ipynb #424e20e2
+# %% ../../nbs/10_train.ipynb #30c96490
 _BATCH_AUG_ORDER = ('mosaic', 'mixup', 'cutmix', 'copy_paste')
 
 def _perm_from_rng(rng, B: int, device) -> torch.Tensor:
@@ -722,7 +722,7 @@ def apply_batch_augs(
     images, targets = fn(images, targets, rng=rng)
     return images, targets, name
 
-# %% ../../nbs/10_train.ipynb #a7a994ab
+# %% ../../nbs/10_train.ipynb #d76d9ca4
 def train(
     root: str,                      # patch dataset root (None when pre-built loaders are supplied)
     model: nn.Module,               # model to train
@@ -747,6 +747,8 @@ def train(
     loss_alpha: float = 0.7,        # Tversky FN weight (higher → fewer misses)
     loss_beta: float = 0.3,         # Tversky FP weight
     loss_gamma: float = 1.33,       # focal exponent
+    loss_alpha_per_class: Optional[list] = None,  # one Tversky FN weight per head; overrides loss_alpha (opt-in)
+    loss_class_weights: Optional[list] = None,    # one weight per head for the Tversky/Dice/BCE means (opt-in)
     loss_phases: Optional[list] = None,  # [{until_epoch, w_tversky, w_dice, w_boundary, w_bce?, w_hierarchy?}]; None = fixed weights
     hierarchy_pairs: Optional[Sequence[tuple]] = None,  # [(sub_idx, super_idx), ...]; used when a hierarchy weight > 0 (multilabel only)
     w_hierarchy: float = 0.0,       # run-wide hierarchy-loss weight for phases without their own `w_hierarchy`; 0 = off
@@ -828,7 +830,7 @@ def train(
     _task = task or ('binary' if num_classes == 1 else 'multiclass')
     _hier_on = validate_hierarchy_loss(_task, hierarchy_pairs, _phases, w_hierarchy, num_classes=num_classes)
     _w0 = resolve_loss_weights(0, _phases, w_hierarchy)
-    criterion = SegLoss(alpha=loss_alpha, beta=loss_beta, gamma=loss_gamma,
+    criterion = SegLoss(alpha=loss_alpha_per_class or loss_alpha, class_weights=loss_class_weights, beta=loss_beta, gamma=loss_gamma,
                         w_tversky=_w0[0], w_dice=_w0[1], w_boundary=_w0[2], w_bce=_w0[3],
                         w_hierarchy=_w0[4], hierarchy_pairs=hierarchy_pairs if _hier_on else None,
                         task=task).to(device)
